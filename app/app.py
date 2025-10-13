@@ -15,16 +15,38 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-# Fungsi untuk mengencode gambar ke base64
+# Fungsi untuk mengencode gambar ke base64 dengan error handling
 def get_base64_of_bin_file(bin_file):
-    with open(bin_file, 'rb') as f:
-        data = f.read()
-    return base64.b64encode(data).decode()
+    try:
+        # Coba beberapa path yang mungkin
+        possible_paths = [
+            bin_file,  # Path relatif
+            os.path.join(os.path.dirname(__file__), bin_file),  # Path absolute dari app.py
+            os.path.join(os.getcwd(), bin_file)  # Path dari working directory
+        ]
+        
+        for file_path in possible_paths:
+            if os.path.exists(file_path):
+                with open(file_path, 'rb') as f:
+                    data = f.read()
+                return base64.b64encode(data).decode()
+        
+        # Jika file tidak ditemukan, return empty string
+        st.warning(f"Background image {bin_file} not found. Using default background.")
+        return ""
+        
+    except Exception as e:
+        st.warning(f"Could not load background image: {str(e)}")
+        return ""
 
 # Set paths for model and preprocessor
 MODEL_PATH = os.path.join(os.path.dirname(__file__), '../notebooks/random_forest_model.pkl')
 PREPROCESSOR_PATH = os.path.join(os.path.dirname(__file__), '../notebooks/preprocessor.pkl')
 PHOTOS_PATH = os.path.join(os.path.dirname(__file__), '../photos/')
+WATER_IMAGE_PATH = os.path.join(os.path.dirname(__file__), 'water.jpg')
+
+# Encode background image
+water_bg_base64 = get_base64_of_bin_file(WATER_IMAGE_PATH)
 
 # Load model and preprocessor
 @st.cache_resource
@@ -79,16 +101,20 @@ def preprocess_input(user_input):
     return df
 
 # Custom CSS for ultra-minimal design dengan background water.jpg
+background_style = f"""
+    background: linear-gradient(rgba(0, 0, 0, 0.50), rgba(0, 0, 0, 0.80)),
+                url("data:image/jpg;base64,{water_bg_base64}");
+    background-size: cover;
+    background-position: center;
+    background-attachment: fixed;
+    background-repeat: no-repeat;
+""" if water_bg_base64 else "background: #101010;"
+
 st.markdown(f"""
 <style>
     /* BACKGROUND DENGAN GAMBAR WATER.JPG */
     .stApp {{
-        background: linear-gradient(rgba(0, 0, 0, 0.50), rgba(0, 0, 0, 0.80)),
-                    url("data:image/jpg;base64,{get_base64_of_bin_file('water.jpg')}");
-        background-size: cover;
-        background-position: center;
-        background-attachment: fixed;
-        background-repeat: no-repeat;
+        {background_style}
     }}
     
     /* Base styling */
