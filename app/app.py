@@ -84,7 +84,7 @@ st.markdown(f"""
     /* BACKGROUND DENGAN GAMBAR WATER.JPG */
     .stApp {{
         background: linear-gradient(rgba(0, 0, 0, 0.50), rgba(0, 0, 0, 0.80)),
-                    url("data:image/jpeg;base64,{get_base64_of_bin_file('water.jpg')}");
+                    url("data:image/jpg;base64,{get_base64_of_bin_file('water.jpg')}");
         background-size: cover;
         background-position: center;
         background-attachment: fixed;
