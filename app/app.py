@@ -1,10 +1,10 @@
-# app/app.py
 import streamlit as st
 import pandas as pd
 import numpy as np
 import pickle
 import joblib
 import os
+import base64
 from PIL import Image
 
 # Set page config must be first command
@@ -14,6 +14,12 @@ st.set_page_config(
     page_icon="💧",
     initial_sidebar_state="collapsed"
 )
+
+# Fungsi untuk mengencode gambar ke base64
+def get_base64_of_bin_file(bin_file):
+    with open(bin_file, 'rb') as f:
+        data = f.read()
+    return base64.b64encode(data).decode()
 
 # Set paths for model and preprocessor
 MODEL_PATH = os.path.join(os.path.dirname(__file__), '../notebooks/random_forest_model.pkl')
@@ -72,17 +78,27 @@ def preprocess_input(user_input):
     
     return df
 
-# Custom CSS for ultra-minimal design
-st.markdown("""
+# Custom CSS for ultra-minimal design dengan background water.jpg
+st.markdown(f"""
 <style>
+    /* BACKGROUND DENGAN GAMBAR WATER.JPG */
+    .stApp {{
+        background: linear-gradient(rgba(0, 0, 0, 0.50), rgba(0, 0, 0, 0.80)),
+                    url("data:image/jpeg;base64,{get_base64_of_bin_file('water.jpg')}");
+        background-size: cover;
+        background-position: center;
+        background-attachment: fixed;
+        background-repeat: no-repeat;
+    }}
+    
     /* Base styling */
-    .main {
-        background-color: #101010;
+    .main {{
+        background-color: transparent;
         color: #f0f0f0;
-    }
+    }}
     
     /* Headers */
-    h1 {
+    h1 {{
         color: #f0f0f0;
         font-size: 3rem;
         font-weight: 300;
@@ -90,27 +106,27 @@ st.markdown("""
         margin-bottom: 0.5rem;
         border-bottom: 2px solid #ffcc00;
         padding-bottom: 1rem;
-    }
+    }}
     
-    h2 {
+    h2 {{
         color: #f0f0f0;
         font-size: 1.5rem;
         font-weight: 400;
         margin-bottom: 2rem;
         opacity: 0;
         animation: fadeIn 0.8s ease-out 0.2s forwards;
-    }
+    }}
     
-    h3 {
+    h3 {{
         color: #f0f0f0;
         font-size: 1.2rem;
         font-weight: 400;
         margin: 2rem 0 1rem 0;
-    }
+    }}
     
     /* Expanders */
-    .streamlit-expanderHeader {
-        background-color: #1a1a1a;
+    .streamlit-expanderHeader {{
+        background-color: rgba(26, 26, 26, 0.9);
         color: #f0f0f0;
         font-size: 1.1rem;
         font-weight: 400;
@@ -119,39 +135,41 @@ st.markdown("""
         border-radius: 4px;
         margin: 0.5rem 0;
         transition: all 0.3s ease;
-    }
+        backdrop-filter: blur(10px);
+    }}
     
-    .streamlit-expanderHeader:hover {
-        background-color: #252525;
+    .streamlit-expanderHeader:hover {{
+        background-color: rgba(37, 37, 37, 0.9);
         box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-    }
+    }}
     
-    .streamlit-expanderContent {
-        background-color: #1a1a1a;
+    .streamlit-expanderContent {{
+        background-color: rgba(26, 26, 26, 0.9);
         border: none;
         padding: 1.5rem;
-    }
+        backdrop-filter: blur(10px);
+    }}
     
     /* Input fields */
-    .stSelectbox, .stSlider, .stNumberInput {
+    .stSelectbox, .stSlider, .stNumberInput {{
         margin-bottom: 1.5rem;
-    }
+    }}
     
-    label {
+    label {{
         color: #f0f0f0 !important;
         font-size: 0.9rem !important;
         font-weight: 300 !important;
         margin-bottom: 0.5rem !important;
-    }
+    }}
     
-    .st-bb, .st-at, .st-ae {
-        background-color: #252525;
+    .st-bb, .st-at, .st-ae {{
+        background-color: rgba(37, 37, 37, 0.9);
         border: 1px solid #333;
         color: #f0f0f0;
-    }
+    }}
     
     /* Button */
-    .stButton > button {
+    .stButton > button {{
         background-color: #ffcc00;
         color: #101010;
         border: none;
@@ -162,17 +180,17 @@ st.markdown("""
         width: 100%;
         transition: all 0.3s ease;
         margin: 2rem 0;
-    }
+    }}
     
-    .stButton > button:hover {
+    .stButton > button:hover {{
         background-color: #ffd633;
         box-shadow: 0 8px 25px rgba(255, 204, 0, 0.3);
         transform: translateY(-2px);
-    }
+    }}
     
     /* Prediction result */
-    .prediction-result {
-        background-color: #1a1a1a;
+    .prediction-result {{
+        background-color: rgba(26, 26, 26, 0.9);
         padding: 3rem;
         border-radius: 8px;
         text-align: center;
@@ -181,95 +199,98 @@ st.markdown("""
         transform: scale(0.95);
         animation: scaleUp 0.6s ease-out 0.1s forwards;
         border-left: 4px solid #ffcc00;
-    }
+        backdrop-filter: blur(10px);
+    }}
     
-    .prediction-title {
+    .prediction-title {{
         font-size: 1.2rem;
         color: #888;
         margin-bottom: 1rem;
         font-weight: 300;
-    }
+    }}
     
-    .prediction-value {
+    .prediction-value {{
         font-size: 2.5rem;
         font-weight: 300;
         color: #ffcc00;
         margin: 1rem 0;
-    }
+    }}
     
     /* Confidence metrics */
-    .stMetric {
-        background-color: #1a1a1a;
+    .stMetric {{
+        background-color: rgba(26, 26, 26, 0.9);
         padding: 1.5rem;
         border-radius: 4px;
-        border: 1px solid #252525;
+        border: 1px solid rgba(37, 37, 37, 0.9);
         transition: all 0.3s ease;
-    }
+        backdrop-filter: blur(10px);
+    }}
     
-    .stMetric:hover {
+    .stMetric:hover {{
         border-color: #333;
         box-shadow: 0 4px 12px rgba(0,0,0,0.2);
-    }
+    }}
     
-    .stMetric label {
+    .stMetric label {{
         color: #888 !important;
         font-size: 0.8rem !important;
         font-weight: 300 !important;
-    }
+    }}
     
-    .stMetric div {
+    .stMetric div {{
         color: #f0f0f0 !important;
         font-size: 1.5rem !important;
         font-weight: 300 !important;
-    }
+    }}
     
     /* Sidebar */
-    .css-1d391kg, .css-1lcbmhc {
-        background-color: #1a1a1a;
-        border-right: 1px solid #252525;
-    }
+    .css-1d391kg, .css-1lcbmhc {{
+        background-color: rgba(26, 26, 26, 0.9);
+        border-right: 1px solid rgba(37, 37, 37, 0.9);
+    }}
     
-    .sidebar .sidebar-content {
-        background-color: #1a1a1a;
-    }
+    .sidebar .sidebar-content {{
+        background-color: rgba(26, 26, 26, 0.9);
+        backdrop-filter: blur(10px);
+    }}
     
     /* Animations */
-    @keyframes fadeIn {
-        from { opacity: 0; transform: translateY(10px); }
-        to { opacity: 1; transform: translateY(0); }
-    }
+    @keyframes fadeIn {{
+        from {{ opacity: 0; transform: translateY(10px); }}
+        to {{ opacity: 1; transform: translateY(0); }}
+    }}
     
-    @keyframes scaleUp {
-        from { opacity: 0; transform: scale(0.95); }
-        to { opacity: 1; transform: scale(1); }
-    }
+    @keyframes scaleUp {{
+        from {{ opacity: 0; transform: scale(0.95); }}
+        to {{ opacity: 1; transform: scale(1); }}
+    }}
     
     /* Team members */
-    .team-member {
+    .team-member {{
         padding: 1rem 0;
-        border-bottom: 1px solid #252525;
+        border-bottom: 1px solid rgba(37, 37, 37, 0.9);
         opacity: 0;
         animation: fadeIn 0.6s ease-out forwards;
-    }
+    }}
     
-    .team-member:last-child {
+    .team-member:last-child {{
         border-bottom: none;
-    }
+    }}
     
     /* Utility classes */
-    .fade-in {
+    .fade-in {{
         opacity: 0;
         animation: fadeIn 0.8s ease-out forwards;
-    }
+    }}
     
-    .delayed-1 { animation-delay: 0.3s; }
-    .delayed-2 { animation-delay: 0.6s; }
-    .delayed-3 { animation-delay: 0.9s; }
+    .delayed-1 {{ animation-delay: 0.3s; }}
+    .delayed-2 {{ animation-delay: 0.6s; }}
+    .delayed-3 {{ animation-delay: 0.9s; }}
     
     /* Scroll behavior */
-    html {
+    html {{
         scroll-behavior: smooth;
-    }
+    }}
 </style>
 """, unsafe_allow_html=True)
 
