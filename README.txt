@@ -9,7 +9,7 @@ Proyek ini merupakan sistem prediksi status pompa air menggunakan model Random F
 =================================
 STRUKTUR FOLDER
 =================================
-hutanacak/
+pumpsight/
 ├── app/                  
 │   ├── app.py           
 │   └── requirements.txt 

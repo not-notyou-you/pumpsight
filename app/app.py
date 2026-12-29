@@ -1,493 +1,282 @@
-import streamlit as st
-import pandas as pd
-import numpy as np
-import pickle
-import joblib
-import os
 import base64
-from PIL import Image
+import io
+import json
+import pickle
+from pathlib import Path
 
-# Set page config must be first command
-st.set_page_config(
-    layout="wide", 
-    page_title="Water Pump Status Prediction",
-    page_icon="💧",
-    initial_sidebar_state="collapsed"
-)
+import joblib
+import pandas as pd
+import streamlit as st
+from PIL import Image, ImageOps
 
-# Fungsi untuk mengencode gambar ke base64 dengan error handling
-def get_base64_of_bin_file(bin_file):
-    try:
-        # Coba beberapa path yang mungkin
-        possible_paths = [
-            bin_file,  # Path relatif
-            os.path.join(os.path.dirname(__file__), bin_file),  # Path absolute dari app.py
-            os.path.join(os.getcwd(), bin_file)  # Path dari working directory
-        ]
-        
-        for file_path in possible_paths:
-            if os.path.exists(file_path):
-                with open(file_path, 'rb') as f:
-                    data = f.read()
-                return base64.b64encode(data).decode()
-        
-        # Jika file tidak ditemukan, return empty string
-        st.warning(f"Background image {bin_file} not found. Using default background.")
-        return ""
-        
-    except Exception as e:
-        st.warning(f"Could not load background image: {str(e)}")
-        return ""
+APP_DIR = Path(__file__).resolve().parent
+ROOT = APP_DIR.parent
 
-# Set paths for model and preprocessor
-MODEL_PATH = os.path.join(os.path.dirname(__file__), '../notebooks/random_forest_model.pkl')
-PREPROCESSOR_PATH = os.path.join(os.path.dirname(__file__), '../notebooks/preprocessor.pkl')
-PHOTOS_PATH = os.path.join(os.path.dirname(__file__), '../photos/')
-WATER_IMAGE_PATH = os.path.join(os.path.dirname(__file__), 'water.jpg')
+st.set_page_config(page_title="Pumpsight", page_icon=str(APP_DIR / "favicon.png"), layout="wide")
 
-# Encode background image
-water_bg_base64 = get_base64_of_bin_file(WATER_IMAGE_PATH)
+# Model class -> label, colour, plain-language meaning
+STATUS = {
+    1: ("Functional", "#4DB6D0", "This pump is most likely working."),
+    2: ("Needs repair", "#F2B705", "This pump most likely works but needs repair."),
+    0: ("Not functional", "#E5735A", "This pump is most likely out of service."),
+}
+QUANTITY = {
+    "enough": "Enough",
+    "insufficient": "Insufficient",
+    "seasonal": "Seasonal",
+    "dry": "Dry",
+    "unknown": "Unknown",
+}
+SOURCE_LABELS = {"machine dbh": "Machine-drilled borehole", "hand dtw": "Hand-drilled tube well"}
+TEAM = [
+    ("Muhammad Arsyan Rahmani", "00000106462", "arsyan.png"),
+    ("Quenessa Salamintargo", "00000089201", "quenessa.png"),
+    ("Lucky Bima Bahari Guslau", "00000107738", "lucky.png"),
+    ("Kenneth Edbert Aliwarga", "00000080925", "kenneth.png"),
+    ("Muhammad Faiq Hakim Ulinnuha", "00000110782", "hakim.png"),
+]
 
-# Load model and preprocessor
-@st.cache_resource
+
+@st.cache_resource(show_spinner="Loading the model…")
 def load_model():
-    try:
-        model = joblib.load(MODEL_PATH)
-        with open(PREPROCESSOR_PATH, 'rb') as f:
-            preprocessor = pickle.load(f)
-        
-        # Validate preprocessor structure
-        required_keys = ['used_columns', 'label_mappings', 'scaler', 'numerical_cols', 'categorical_cols']
-        if not all(key in preprocessor for key in required_keys):
-            st.error("Invalid preprocessor structure!")
-            return None, None
-            
-        return model, preprocessor
-    except Exception as e:
-        st.error(f"Failed to load model or preprocessor: {str(e)}")
-        return None, None
+    model = joblib.load(ROOT / "notebooks/random_forest_model.pkl")
+    model.n_jobs = 1  # faster than starting threads for a handful of rows
+    preprocessor = pickle.loads((ROOT / "notebooks/preprocessor.pkl").read_bytes())
+    return model, preprocessor
 
-model, preprocessor = load_model()
 
-if model is None or preprocessor is None:
+@st.cache_data
+def load_lookup():
+    return json.loads((APP_DIR / "lookup.json").read_text(encoding="utf-8"))
+
+
+@st.cache_data
+def load_background():
+    return base64.b64encode((APP_DIR / "contours.svg").read_bytes()).decode()
+
+
+@st.cache_data
+def load_photo(filename):
+    img = ImageOps.exif_transpose(Image.open(ROOT / "photos" / filename)).convert("RGB")
+    img = ImageOps.fit(img, (192, 192), centering=(0.5, 0.2))
+    buffer = io.BytesIO()
+    img.save(buffer, "JPEG", quality=85)
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
+try:
+    model, preprocessor = load_model()
+    lookup = load_lookup()
+except Exception as e:
+    st.error(f"The model could not be loaded: {e}")
     st.stop()
 
-# Function to preprocess user input
-def preprocess_input(user_input):
-    # Create DataFrame from user input
-    df = pd.DataFrame([user_input])
-    
-    # Ensure all required columns exist
-    for col in preprocessor['used_columns']:
-        if col not in df.columns:
-            # Fill missing columns with default values
-            default_value = -1 if col in preprocessor['categorical_cols'] else 0.0
-            df[col] = default_value
-    
-    # Label encoding for categorical features
-    for col in preprocessor['categorical_cols']:
-        if col in df.columns:
-            mapping = preprocessor['label_mappings'].get(col, {})
-            # If value not in mapping, use default (unknown)
-            df[col] = df[col].apply(lambda x: mapping.get(x, -1))
-    
-    # Scaling for numerical features
-    if preprocessor['numerical_cols']:
-        df[preprocessor['numerical_cols']] = preprocessor['scaler'].transform(df[preprocessor['numerical_cols']])
-    
-    # Order columns as used during training
-    df = df[preprocessor['used_columns']]
-    
-    return df
+districts = lookup["districts"]
 
-# Custom CSS for ultra-minimal design dengan background water.jpg
-background_style = f"""
-    background: linear-gradient(rgba(0, 0, 0, 0.50), rgba(0, 0, 0, 0.80)),
-                url("data:image/jpg;base64,{water_bg_base64}");
-    background-size: cover;
-    background-position: center;
-    background-attachment: fixed;
-    background-repeat: no-repeat;
-""" if water_bg_base64 else "background: #101010;"
 
-st.markdown(f"""
+def predict(rows):
+    """Return class probabilities, one row per input dict."""
+    df = pd.DataFrame(rows)[preprocessor["used_columns"]]
+    for col in preprocessor["categorical_cols"]:
+        mapping = preprocessor["label_mappings"][col]
+        df[col] = [mapping.get(v, -1) for v in df[col]]
+    num = preprocessor["numerical_cols"]
+    df[num] = preprocessor["scaler"].transform(df[num])
+    return model.predict_proba(df)
+
+
+def label(value):
+    return SOURCE_LABELS.get(value, value[:1].upper() + value[1:])
+
+
+# ---------- Form state ----------
+def apply_district():
+    info = districts[st.session_state.lga]
+    st.session_state.basin = info["basins"][0]
+    st.session_state.gps_height = info["gps_height"]
+
+
+def apply_region():
+    st.session_state.lga = min(d for d, i in districts.items() if i["region"] == st.session_state.region)
+    apply_district()
+
+
+def apply_example(name):
+    row = lookup["examples"][name]
+    for key in ("region", "lga", "basin", "gps_height", "quantity", "source", "extraction_type_class",
+                "waterpoint_type", "installer", "payment_type"):
+        st.session_state[key] = row[key]
+    st.session_state.amount_tsh = int(row["amount_tsh"])
+    st.session_state.year_unknown = row["construction_year"] == 0
+    if row["construction_year"]:
+        st.session_state.construction_year = row["construction_year"]
+
+
+if "region" not in st.session_state:
+    apply_example("functional")
+
+# ---------- Styles ----------
+st.html("""
 <style>
-    /* BACKGROUND DENGAN GAMBAR WATER.JPG */
-    .stApp {{
-        {background_style}
-    }}
-    
-    /* Base styling */
-    .main {{
-        background-color: transparent;
-        color: #f0f0f0;
-    }}
-    
-    /* Headers */
-    h1 {{
-        color: #f0f0f0;
-        font-size: 3rem;
-        font-weight: 300;
-        letter-spacing: -0.02em;
-        margin-bottom: 0.5rem;
-        border-bottom: 2px solid #ffcc00;
-        padding-bottom: 1rem;
-    }}
-    
-    h2 {{
-        color: #f0f0f0;
-        font-size: 1.5rem;
-        font-weight: 400;
-        margin-bottom: 2rem;
-        opacity: 0;
-        animation: fadeIn 0.8s ease-out 0.2s forwards;
-    }}
-    
-    h3 {{
-        color: #f0f0f0;
-        font-size: 1.2rem;
-        font-weight: 400;
-        margin: 2rem 0 1rem 0;
-    }}
-    
-    /* Expanders */
-    .streamlit-expanderHeader {{
-        background-color: rgba(26, 26, 26, 0.9);
-        color: #f0f0f0;
-        font-size: 1.1rem;
-        font-weight: 400;
-        padding: 1rem;
-        border: none;
-        border-radius: 4px;
-        margin: 0.5rem 0;
-        transition: all 0.3s ease;
-        backdrop-filter: blur(10px);
-    }}
-    
-    .streamlit-expanderHeader:hover {{
-        background-color: rgba(37, 37, 37, 0.9);
-        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-    }}
-    
-    .streamlit-expanderContent {{
-        background-color: rgba(26, 26, 26, 0.9);
-        border: none;
-        padding: 1.5rem;
-        backdrop-filter: blur(10px);
-    }}
-    
-    /* Input fields */
-    .stSelectbox, .stSlider, .stNumberInput {{
-        margin-bottom: 1.5rem;
-    }}
-    
-    label {{
-        color: #f0f0f0 !important;
-        font-size: 0.9rem !important;
-        font-weight: 300 !important;
-        margin-bottom: 0.5rem !important;
-    }}
-    
-    .st-bb, .st-at, .st-ae {{
-        background-color: rgba(37, 37, 37, 0.9);
-        border: 1px solid #333;
-        color: #f0f0f0;
-    }}
-    
-    /* Button */
-    .stButton > button {{
-        background-color: #ffcc00;
-        color: #101010;
-        border: none;
-        padding: 1rem 2rem;
-        font-size: 1.1rem;
-        font-weight: 500;
-        border-radius: 4px;
-        width: 100%;
-        transition: all 0.3s ease;
-        margin: 2rem 0;
-    }}
-    
-    .stButton > button:hover {{
-        background-color: #ffd633;
-        box-shadow: 0 8px 25px rgba(255, 204, 0, 0.3);
-        transform: translateY(-2px);
-    }}
-    
-    /* Prediction result */
-    .prediction-result {{
-        background-color: rgba(26, 26, 26, 0.9);
-        padding: 3rem;
-        border-radius: 8px;
-        text-align: center;
-        margin: 2rem 0;
-        opacity: 0;
-        transform: scale(0.95);
-        animation: scaleUp 0.6s ease-out 0.1s forwards;
-        border-left: 4px solid #ffcc00;
-        backdrop-filter: blur(10px);
-    }}
-    
-    .prediction-title {{
-        font-size: 1.2rem;
-        color: #888;
-        margin-bottom: 1rem;
-        font-weight: 300;
-    }}
-    
-    .prediction-value {{
-        font-size: 2.5rem;
-        font-weight: 300;
-        color: #ffcc00;
-        margin: 1rem 0;
-    }}
-    
-    /* Confidence metrics */
-    .stMetric {{
-        background-color: rgba(26, 26, 26, 0.9);
-        padding: 1.5rem;
-        border-radius: 4px;
-        border: 1px solid rgba(37, 37, 37, 0.9);
-        transition: all 0.3s ease;
-        backdrop-filter: blur(10px);
-    }}
-    
-    .stMetric:hover {{
-        border-color: #333;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.2);
-    }}
-    
-    .stMetric label {{
-        color: #888 !important;
-        font-size: 0.8rem !important;
-        font-weight: 300 !important;
-    }}
-    
-    .stMetric div {{
-        color: #f0f0f0 !important;
-        font-size: 1.5rem !important;
-        font-weight: 300 !important;
-    }}
-    
-    /* Sidebar */
-    .css-1d391kg, .css-1lcbmhc {{
-        background-color: rgba(26, 26, 26, 0.9);
-        border-right: 1px solid rgba(37, 37, 37, 0.9);
-    }}
-    
-    .sidebar .sidebar-content {{
-        background-color: rgba(26, 26, 26, 0.9);
-        backdrop-filter: blur(10px);
-    }}
-    
-    /* Animations */
-    @keyframes fadeIn {{
-        from {{ opacity: 0; transform: translateY(10px); }}
-        to {{ opacity: 1; transform: translateY(0); }}
-    }}
-    
-    @keyframes scaleUp {{
-        from {{ opacity: 0; transform: scale(0.95); }}
-        to {{ opacity: 1; transform: scale(1); }}
-    }}
-    
-    /* Team members */
-    .team-member {{
-        padding: 1rem 0;
-        border-bottom: 1px solid rgba(37, 37, 37, 0.9);
-        opacity: 0;
-        animation: fadeIn 0.6s ease-out forwards;
-    }}
-    
-    .team-member:last-child {{
-        border-bottom: none;
-    }}
-    
-    /* Utility classes */
-    .fade-in {{
-        opacity: 0;
-        animation: fadeIn 0.8s ease-out forwards;
-    }}
-    
-    .delayed-1 {{ animation-delay: 0.3s; }}
-    .delayed-2 {{ animation-delay: 0.6s; }}
-    .delayed-3 {{ animation-delay: 0.9s; }}
-    
-    /* Scroll behavior */
-    html {{
-        scroll-behavior: smooth;
-    }}
+.stMainBlockContainer { max-width: 1180px; padding-top: 3.5rem; }
+.ps-title { font-size: 2.6rem; font-weight: 700; line-height: 1.1; margin: 0; letter-spacing: -.01em; }
+.ps-lead { font-size: 1.1rem; line-height: 1.5; max-width: 60ch; margin: .5rem 0 0; color: #41606B; }
+.st-key-form h3 { font-size: 1.2rem; font-weight: 600; padding: 0 0 .6rem; }
+.st-key-form [class*="st-key-card_"] { background: #fff; }
+.stButton button { background: #fff; }
+.st-key-result { background: #12303B; border-radius: 10px; padding: 1.6rem; }
+.ps-result { color: #fff; }
+.ps-verdict { font-size: 2.3rem; font-weight: 700; line-height: 1.1; margin: 0; }
+.ps-meaning { margin: .5rem 0 1.4rem; color: #C6D9DF; line-height: 1.45; }
+.ps-row { display: flex; justify-content: space-between; font-weight: 500; margin-bottom: .3rem; }
+.ps-row span:last-child { font-variant-numeric: tabular-nums; }
+.ps-track { height: 12px; border-radius: 3px; background: #2A4B57; margin-bottom: .95rem; overflow: hidden; }
+.ps-fill { height: 100%; transition: width .35s ease; }
+.ps-sub { font-weight: 600; margin: 1.3rem 0 .2rem; padding-top: 1.2rem; border-top: 1px solid #2F525F; }
+.ps-note { color: #C6D9DF; font-size: .92rem; line-height: 1.45; margin: 0 0 .7rem; }
+.ps-table { width: 100%; border-collapse: collapse; }
+.ps-table td { padding: .32rem 0; border: 0; color: #C6D9DF; }
+.ps-table td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.ps-table tr.on td { color: #fff; font-weight: 600; }
+.stHeader { background: transparent; }
+.ps-side { font-size: 1.2rem; font-weight: 600; padding: 0; margin: 0 0 .6rem; }
+.stSidebar p { line-height: 1.5; margin: 0 0 .7rem; }
+.ps-team > div { display: flex; align-items: center; gap: .8rem; margin-bottom: .9rem; }
+.ps-team img { width: 52px; height: 52px; border-radius: 6px; flex: none; }
+.ps-team p { margin: 0; line-height: 1.3; }
+.ps-team strong { display: block; font-weight: 600; }
+.ps-team span { color: #41606B; font-size: .9rem; }
+@media (min-width: 900px) {
+  .stColumn:has(.st-key-result):not(:has(.st-key-form)) { position: sticky; top: 4rem; align-self: flex-start; }
+}
+@media (max-width: 640px) { .ps-title { font-size: 2rem; } }
+@media (prefers-reduced-motion: reduce) { .ps-fill { transition: none; } }
 </style>
-""", unsafe_allow_html=True)
+""")
 
-# Sidebar content
+st.html(f"""
+<style>
+.stApp {{ background: #F3F7F8 url("data:image/svg+xml;base64,{load_background()}") center / cover no-repeat; }}
+</style>
+""")
+
+# ---------- Sidebar ----------
 with st.sidebar:
-    st.markdown("<div class='fade-in'>", unsafe_allow_html=True)
-    st.header("Model Information")
-    
-    with st.expander("MODEL ARCHITECTURE", expanded=False):
-        st.markdown(f"""
-        <div style='color: #f0f0f0; font-size: 0.9rem; line-height: 1.6;'>
-        <p><strong>Features Used:</strong> {len(preprocessor['used_columns'])}</p>
-        <p><strong>Categorical Features:</strong> {len(preprocessor['categorical_cols'])}</p>
-        <p><strong>Numerical Features:</strong> {len(preprocessor['numerical_cols'])}</p>
-        <p style='margin-top: 1rem; color: #888;'>
-        Predictive model analyzing water pump operational status using optimized feature selection for maximum accuracy and efficiency.
-        </p>
-        </div>
-        """, unsafe_allow_html=True)
-    
-    with st.expander("USAGE GUIDE", expanded=False):
-        st.markdown("""
-        <div style='color: #f0f0f0; font-size: 0.9rem; line-height: 1.6;'>
-        <p>1. Complete all input fields</p>
-        <p>2. Initiate prediction analysis</p>
-        <p>3. Review system assessment</p>
-        </div>
-        """, unsafe_allow_html=True)
-    
-    with st.expander("DEVELOPMENT TEAM", expanded=False):
-        team_members = [
-            {"name": "Muhammad Arsyan Rahmani", "id": "00000106462", "photo": "arsyan.png"},
-            {"name": "Quenessa Salamintargo", "id": "00000089201", "photo": "quenessa.png"},
-            {"name": "Lucky Bima Bahari Guslau", "id": "00000107738", "photo": "lucky.png"},
-            {"name": "Kenneth Edbert Aliwarga", "id": "00000080925", "photo": "kenneth.png"},
-            {"name": "Muhammad Faiq Hakim Ulinnuha", "id": "00000110782", "photo": "hakim.png"}
-        ]
-        
-        for i, member in enumerate(team_members):
-            st.markdown(f"<div class='team-member delayed-{i%3+1}'>", unsafe_allow_html=True)
-            col1, col2 = st.columns([1, 3])
-            with col1:
-                try:
-                    photo_path = os.path.join(PHOTOS_PATH, member["photo"])
-                    img = Image.open(photo_path)
-                    img.thumbnail((80, 80))
-                    st.image(img, width=60, use_container_width=True, output_format='PNG')
-                except Exception as e:
-                    st.image("https://via.placeholder.com/60", width=60, use_container_width=True)
-            with col2:
-                st.markdown(f"""
-                <div style='color: #f0f0f0; font-size: 0.8rem; margin-top: 0.5rem;'>
-                <strong>{member['name']}</strong><br>
-                <span style='color: #888;'>{member['id']}</span>
-                </div>
-                """, unsafe_allow_html=True)
-            st.markdown("</div>", unsafe_allow_html=True)
-    
-    st.markdown("</div>", unsafe_allow_html=True)
+    st.html("""
+    <h2 class="ps-side">About the model</h2>
+    <p>Pumpsight uses a random forest trained on 59,400 water points in Tanzania, using 15 features.</p>
+    <p>It reached 81% accuracy on a test set where the three statuses were balanced with synthetic
+    examples (SMOTE), so accuracy on real pumps may be lower.</p>
+    <p>Use the result to decide which pumps to inspect first, not as a replacement for an inspection.</p>
+    """)
+    st.html('<h2 class="ps-side">Team</h2><div class="ps-team">' + "".join(
+        f'<div><img src="data:image/jpeg;base64,{load_photo(photo)}" alt="">'
+        f"<p><strong>{member}</strong><span>{student_id}</span></p></div>"
+        for member, student_id, photo in TEAM
+    ) + "</div>")
 
-# Main app content
-st.markdown("<div class='fade-in'>", unsafe_allow_html=True)
+# ---------- Header ----------
+st.html("""
+<h1 class="ps-title">Pumpsight</h1>
+<p class="ps-lead">Describe a water pump in Tanzania and see whether it is likely to be working,
+in need of repair, or out of service.</p>
+""")
 
-st.title("Water Pump Status Prediction")
+with st.container(horizontal=True, vertical_alignment="center"):
+    st.markdown("Try a real pump:", width="content")
+    for name, text in (("functional", "Working"), ("functional needs repair", "Needs repair"),
+                       ("non functional", "Out of service")):
+        st.button(text, key=f"example_{name}", on_click=apply_example, args=(name,))
 
-st.markdown("""
-<div style='color: #888; font-size: 1.1rem; line-height: 1.6; margin-bottom: 3rem;'>
-System analysis for water pump operational status assessment using optimized feature selection
-</div>
-""", unsafe_allow_html=True)
+form_col, result_col = st.columns([1.55, 1], gap="large")
 
-# Input form
-user_input = {}
+# ---------- Form ----------
+with form_col, st.container(key="form", gap="medium"):
+    with st.container(border=True, key="card_water"):
+        st.subheader("Water", anchor=False)
+        st.segmented_control("Water quantity", list(QUANTITY), format_func=QUANTITY.get, key="quantity")
+        a, b = st.columns(2)
+        a.selectbox("Water source", sorted(preprocessor["label_mappings"]["source"]), format_func=label, key="source")
+        b.number_input("Water head (TSH)", 0, 350000, step=5, key="amount_tsh",
+                       help="Total static head: the amount of water available to the pump. "
+                            "Use 0 if it was not recorded, as in 70% of the training data.")
 
-# Define slider ranges for specific numerical features
-slider_ranges = {
-    'amount_tsh': (0, 350000, 170000),
-    'gps_height': (-90, 2650, 1300),
-    'construction_year': (1990, 2013, 2002),
-    'region_code': (1, 99, 50)
+    with st.container(border=True, key="card_location"):
+        st.subheader("Location", anchor=False)
+        a, b = st.columns(2)
+        a.selectbox("Region", sorted({i["region"] for i in districts.values()}), key="region", on_change=apply_region)
+        b.selectbox("District", sorted(d for d, i in districts.items() if i["region"] == st.session_state.region),
+                    key="lga", on_change=apply_district)
+        a, b = st.columns(2)
+        a.selectbox("Water basin", districts[st.session_state.lga]["basins"], key="basin")
+        b.number_input("Altitude (m)", -90, 2800, step=10, key="gps_height",
+                       help="Filled in with the typical value for the district. Change it if you know the exact altitude.")
+
+    with st.container(border=True, key="card_pump"):
+        st.subheader("Pump", anchor=False)
+        a, b = st.columns(2)
+        a.selectbox("How water is extracted", sorted(preprocessor["label_mappings"]["extraction_type_class"]),
+                    format_func=label, key="extraction_type_class")
+        b.selectbox("Water point type", sorted(lookup["waterpoint_groups"]), format_func=label, key="waterpoint_type")
+        year_unknown = st.session_state.get("year_unknown", False)
+        st.slider("Construction year", 1960, 2013, key="construction_year", disabled=year_unknown)
+        st.checkbox("I don't know the construction year", key="year_unknown")
+
+    with st.container(border=True, key="card_management"):
+        st.subheader("Management", anchor=False)
+        a, b = st.columns(2)
+        a.selectbox("Installer", lookup["installers"], key="installer", help="Most common first. Type to search.")
+        b.selectbox("How users pay", sorted(preprocessor["label_mappings"]["payment_type"]),
+                    format_func=label, key="payment_type")
+
+# ---------- Result ----------
+s = st.session_state
+quantity = s.quantity or "unknown"  # the control can be deselected
+pump = {
+    "quantity": quantity,
+    "quantity_group": quantity,
+    "source": s.source,
+    "amount_tsh": s.amount_tsh,
+    "lga": s.lga,
+    "region": s.region,
+    "region_code": districts[s.lga]["region_code"],
+    "basin": s.basin,
+    "gps_height": s.gps_height,
+    "construction_year": 0 if s.year_unknown else s.construction_year,
+    "extraction_type_class": s.extraction_type_class,
+    "waterpoint_type": s.waterpoint_type,
+    "waterpoint_type_group": lookup["waterpoint_groups"][s.waterpoint_type],
+    "installer": s.installer,
+    "payment_type": s.payment_type,
 }
+# Row 0 is the pump itself; the rest are the same pump with another water quantity.
+options = [q for q in QUANTITY if q != "unknown"]
+proba = predict([pump] + [{**pump, "quantity": q, "quantity_group": q} for q in options])
+order = list(model.classes_)
+chance = {k: float(proba[0][order.index(k)]) for k in STATUS}
+verdict = max(chance, key=chance.get)
+name, _, meaning = STATUS[verdict]
+if chance[verdict] < 0.5:
+    meaning = "No status is clearly ahead, so treat this as uncertain."
 
-# Group features by category based on the 15 important features
-feature_groups = {
-    "WATER CHARACTERISTICS": ['quantity', 'quantity_group', 'source'],
-    "LOCATION INFORMATION": ['lga', 'region_code', 'region', 'basin'],
-    "TECHNICAL SPECIFICATIONS": ['construction_year', 'extraction_type_class', 'gps_height', 'amount_tsh'],
-    "INSTALLATION DETAILS": ['installer', 'payment_type'],
-    "PUMP CONFIGURATION": ['waterpoint_type', 'waterpoint_type_group']
-}
-
-# Create input fields organized by categories
-for group_name, features in feature_groups.items():
-    with st.expander(group_name, expanded=False):
-        cols = st.columns(3)
-        col_idx = 0
-        
-        for col in features:
-            if col in preprocessor['used_columns']:
-                with cols[col_idx % 3]:
-                    if col in preprocessor['categorical_cols']:
-                        # For categorical features
-                        options = list(preprocessor['label_mappings'][col].keys())
-                        user_input[col] = st.selectbox(
-                            label=f"{col.replace('_', ' ').title()}",
-                            options=options,
-                            index=0,
-                            key=col
-                        )
-                    else:
-                        # For numerical features
-                        if col in slider_ranges:
-                            min_val, max_val, default_val = slider_ranges[col]
-                            user_input[col] = st.slider(
-                                label=f"{col.replace('_', ' ').title()}",
-                                min_value=min_val,
-                                max_value=max_val,
-                                value=default_val,
-                                key=col
-                            )
-                        else:
-                            user_input[col] = st.number_input(
-                                label=f"{col.replace('_', ' ').title()}",
-                                value=0.0,
-                                key=col
-                            )
-                col_idx += 1
-
-# Prediction button
-if st.button("ANALYZE PUMP STATUS", type="primary", use_container_width=True):
-    try:
-        # Preprocess input
-        X_input = preprocess_input(user_input)
-        
-        # Prediction
-        pred = model.predict(X_input)[0]
-        
-        # Map prediction to label
-        status_map = {
-            0: ("Non Functional", "#ff6b6b"),
-            1: ("Functional", "#51cf66"),
-            2: ("Functional Needs Repair", "#ffd43b")
-        }
-        
-        status_text, status_color = status_map.get(pred, ("Unknown", "#74c0fc"))
-        
-        # Display result with minimal styling
-        st.markdown(
-            f"""
-            <div class='prediction-result'>
-                <div class='prediction-title'>SYSTEM ASSESSMENT</div>
-                <div class='prediction-value' style='color: {status_color};'>{status_text}</div>
-            </div>
-            """, 
-            unsafe_allow_html=True
-        )
-        
-        # Show confidence scores
-        proba = model.predict_proba(X_input)[0]
-        st.markdown("<div style='margin: 2rem 0 1rem 0; color: #888; font-size: 1rem;'>PREDICTION CONFIDENCE</div>", unsafe_allow_html=True)
-        
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            st.metric("Functional", f"{proba[1]:.1%}")
-        with col2:
-            st.metric("Non Functional", f"{proba[0]:.1%}")
-        with col3:
-            st.metric("Needs Repair", f"{proba[2]:.1%}")
-        
-    except Exception as e:
-        st.error(f"Analysis error: {str(e)}")
-        st.error("Please verify all input parameters are correctly configured.")
-
-st.markdown("</div>", unsafe_allow_html=True)
+bars = "".join(
+    f'<div class="ps-row"><span>{n}</span><span>{chance[k]:.0%}</span></div>'
+    f'<div class="ps-track"><div class="ps-fill" style="width:{chance[k]:.1%};background:{color}"></div></div>'
+    for k, (n, color, _) in STATUS.items()
+)
+rows = "".join(
+    f'<tr class="{"on" if q == quantity else ""}"><td>{QUANTITY[q]}{" (selected)" if q == quantity else ""}</td>'
+    f"<td>{proba[i + 1][order.index(1)]:.0%}</td></tr>"
+    for i, q in enumerate(options)
+)
+with result_col, st.container(key="result"):
+    st.html(f"""
+    <div class="ps-result" role="status">
+      <p class="ps-verdict">{name}</p>
+      <p class="ps-meaning">{meaning}</p>
+      {bars}
+      <p class="ps-sub">Chance of working by water quantity</p>
+      <p class="ps-note">The model's estimate for this same pump if only the water quantity were different.</p>
+      <table class="ps-table">{rows}</table>
+    </div>
+    """)

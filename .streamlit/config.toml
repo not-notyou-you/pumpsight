@@ -1,0 +1,13 @@
+[theme]
+base = "light"
+primaryColor = "#0B6E8A"
+backgroundColor = "#F3F7F8"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#12303B"
+borderColor = "#C9D8DD"
+baseRadius = "6px"
+showWidgetBorder = true
+font = "Barlow:https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&display=swap"
+
+[browser]
+gatherUsageStats = false
